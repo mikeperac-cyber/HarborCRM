@@ -1,0 +1,228 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// -----------------------------------------------------------------------------
+// Enums
+// -----------------------------------------------------------------------------
+
+enum Plan {
+  free
+  pro
+}
+
+enum UserRole {
+  owner
+  member
+}
+
+enum ProjectStatus {
+  not_started
+  in_progress
+  review
+  done
+  archived
+}
+
+enum MilestoneStatus {
+  pending
+  in_progress
+  done
+}
+
+enum InvoiceStatus {
+  draft
+  sent
+  paid
+}
+
+enum MessageAuthorType {
+  member
+  client
+}
+
+// -----------------------------------------------------------------------------
+// Tenancy & Auth.js (NextAuth v5) Models
+// -----------------------------------------------------------------------------
+
+model Workspace {
+  id               String   @id @default(cuid())
+  name             String
+  slug             String   @unique
+  brandColor       String   @default("#0f172a")
+  logoUrl          String?
+  stripeCustomerId String?  @unique
+  stripeSubId      String?  @unique
+  plan             Plan     @default(free)
+  createdAt        DateTime @default(now())
+
+  users    User[]
+  clients  Client[]
+  projects Project[]
+  invoices Invoice[]
+
+  @@index([slug])
+}
+
+model User {
+  id            String    @id @default(cuid())
+  workspaceId   String?
+  email         String    @unique
+  emailVerified DateTime?
+  name          String?
+  image         String?
+  role          UserRole  @default(owner)
+  createdAt     DateTime  @default(now())
+
+  workspace Workspace? @relation(fields: [workspaceId], references: [id], onDelete: SetNull)
+  accounts  Account[]
+  sessions  Session[]
+
+  @@index([workspaceId])
+}
+
+model Account {
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String
+  expires    DateTime
+
+  @@id([identifier, token])
+}
+
+// -----------------------------------------------------------------------------
+// Domain Models (all scoped to Workspace)
+// -----------------------------------------------------------------------------
+
+model Client {
+  id          String   @id @default(cuid())
+  workspaceId String
+  name        String
+  email       String
+  company     String?
+  portalToken String   @unique
+  createdAt   DateTime @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  projects  Project[]
+  invoices  Invoice[]
+
+  @@index([workspaceId])
+  @@index([workspaceId, email])
+}
+
+model Project {
+  id          String        @id @default(cuid())
+  workspaceId String
+  clientId    String
+  name        String
+  status      ProjectStatus @default(not_started)
+  description String?       @db.Text
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  workspace  Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client     Client      @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  milestones Milestone[]
+  assets     Asset[]
+  messages   Message[]
+
+  @@index([workspaceId])
+  @@index([workspaceId, clientId])
+  @@index([workspaceId, status])
+}
+
+model Milestone {
+  id        String          @id @default(cuid())
+  projectId String
+  title     String
+  status    MilestoneStatus @default(pending)
+  dueDate   DateTime?
+  createdAt DateTime        @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+model Asset {
+  id         String   @id @default(cuid())
+  projectId  String
+  name       String
+  storageKey String   @unique
+  mime       String
+  size       Int
+  uploadedBy String
+  createdAt  DateTime @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+}
+
+model Invoice {
+  id              String        @id @default(cuid())
+  workspaceId     String
+  clientId        String
+  number          String
+  amountCents     Int
+  currency        String        @default("usd")
+  status          InvoiceStatus @default(draft)
+  stripeInvoiceId String?       @unique
+  dueDate         DateTime?
+  createdAt       DateTime      @default(now())
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  client    Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, number])
+  @@index([workspaceId])
+  @@index([workspaceId, clientId])
+}
+
+model Message {
+  id         String            @id @default(cuid())
+  projectId  String
+  authorType MessageAuthorType
+  authorId   String
+  body       String            @db.Text
+  createdAt  DateTime          @default(now())
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+}
